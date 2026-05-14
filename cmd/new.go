@@ -54,6 +54,8 @@ var newCmd = &cobra.Command{
 		// Generate a new appKey
 		createAppKeyInEnv(projectName + "/.env")
 
+		installGoingCli(projectName)
+
 		// Stop the Spinner
 		s.Stop()
 
@@ -137,6 +139,13 @@ func createAppKeyInEnv(envFilePath string) error {
 
 	newContent := strings.Replace(string(content), "APP_KEY=", "APP_KEY="+newAppKey, 1)
 	return os.WriteFile(envFilePath, []byte(newContent), 0644)
+}
+
+func installGoingCli(projectName string) {
+
+	tidy := exec.Command("go", "install", "./cmd/cli/art")
+	tidy.Dir = projectName
+	tidy.Run()
 }
 
 func generateRandomKey() string {
