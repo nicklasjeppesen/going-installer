@@ -9,6 +9,13 @@ go install
 
 going-installer
 ```
+#trouble shooting cannot find command on - Mac
+run: nano ~/.zshrc
+
+Scroll to the bottom and add:
+export PATH=$PATH:$(go env GOPATH)/bin
+
+Save and close: Ctrl+O, Enter, Ctrl+X).
 
 
 # Optional  
