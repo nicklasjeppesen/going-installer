@@ -4,6 +4,7 @@ Copyright © 2026 Nicklas Jeppesen
 package cmd
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -55,6 +56,8 @@ var newCmd = &cobra.Command{
 		createAppKeyInEnv(projectName + "/.env")
 
 		installGoingCli(projectName)
+
+		generateCert(projectName)
 
 		// Stop the Spinner
 		s.Stop()
@@ -146,6 +149,30 @@ func installGoingCli(projectName string) {
 	tidy := exec.Command("go", "install", "./cmd/cli/art")
 	tidy.Dir = projectName
 	tidy.Run()
+}
+
+func generateCert(projectName string) {
+
+	cmdEnv := exec.Command("go", "env", "GOROOT")
+	var out bytes.Buffer
+	cmdEnv.Stdout = &out
+
+	if err := cmdEnv.Run(); err != nil {
+		fmt.Printf("❌ Fail, try finding GOROOT by 'go env': %v\n", err)
+		return
+	}
+
+	goroot := strings.TrimSpace(out.String())
+	scriptPath := filepath.Join(goroot, "src", "crypto", "tls", "generate_cert.go")
+
+	tidy := exec.Command("go", "run", scriptPath, "--host=localhost")
+	tidy.Dir = projectName
+
+	err := tidy.Run()
+	if err != nil {
+		fmt.Printf("❌ Error generating certificate: %v\n", err)
+		return
+	}
 }
 
 func generateRandomKey() string {
