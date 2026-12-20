@@ -190,7 +190,10 @@ func replaceInFiles(root, oldName, newName string) error {
 			return err
 		}
 
-		if info.IsDir() || strings.Contains(path, "/.git/") {
+		// Skip folders and symlinks: .claude/skills links to the folders in
+		// .agents/skills, which Walk visits on their own, and reading a link
+		// to a folder fails and stops the walk.
+		if info.IsDir() || info.Mode()&os.ModeSymlink != 0 || strings.Contains(path, "/.git/") {
 			return nil
 		}
 
