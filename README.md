@@ -9,6 +9,22 @@ go install
 
 going-installer
 ```
+
+# Update
+Update going-installer to the latest version:
+
+```bash
+going-installer update
+```
+
+See which version you have with `going-installer --version`.
+
+If your version does not have the `update` command yet, run this once:
+
+```bash
+go install github.com/nicklasjeppesen/going-installer@latest
+```
+
 #trouble shooting cannot find command on - Mac
 run: nano ~/.zshrc
 
@@ -23,7 +39,9 @@ Instead of going-installer, run theses commands.
 
 ## Go to the root of the project (only for mac and linux)
 ```bash
-go build -o going main.go
+go install
 
-mv going $(go env GOPATH)/bin/
+ln -sf going-installer $(go env GOPATH)/bin/going
 ```
+
+`going` is a link to going-installer, so `going update` updates both.
