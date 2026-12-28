@@ -4,9 +4,9 @@ Copyright © 2026 Nicklas Jeppesen
 package cmd
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,6 +19,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const templateURL = "https://github.com/nicklasjeppesen/Going.git"
+
 // newCmd represents the new command
 var newCmd = &cobra.Command{
 	Use: "new [projectname]",
@@ -27,60 +29,105 @@ var newCmd = &cobra.Command{
 	Short: "Creating a new going project",
 	Long: `Create a new going project, you parse a project name after new, and then the 
 	installer will do the rest for you`,
-	Run: func(cmd *cobra.Command, args []string) {
-		projectName := args[0]
-		repoURL := "https://github.com/nicklasjeppesen/Going.git"
-
-		fmt.Printf("🔨 Building new project: %s...\n", projectName)
-
-		// Initialize the spinner
-		var s = getSpinner()
-		s.Start() // Start animationen
-
-		// download the project
-		downloadProject(repoURL, projectName, s)
-
-		// Stop the spinner and update the status
-		s.Suffix = " Configure files..."
-
-		// Remove .git folder
-		os.RemoveAll(projectName + "/.git")
-
-		// customize the project to the user
-		customizeProject(projectName)
-
-		// Create an .env file
-		createEnvFile(projectName)
-
-		// Generate a new appKey
-		createAppKeyInEnv(projectName + "/.env")
-
-		installGoingCli(projectName)
-
-		generateCert(projectName)
-
-		// Stop the Spinner
-		s.Stop()
-
-		// Finish with a nice message
-		color.Green("✨ Succes! run the following to  start")
-		color.Cyan("  cd %s && go run main.go\n\n", projectName)
-
+	RunE: func(cmd *cobra.Command, args []string) error {
+		// The arguments are fine, so an error from here is not about the usage
+		cmd.SilenceUsage = true
+		return newProject(templateURL, args[0])
 	},
 }
 
-func downloadProject(repoURL, projectName string, s *spinner.Spinner) {
+// newProject creates the project in a folder named projectName. It stops at the
+// first error that leaves the project unusable.
+func newProject(repoURL, projectName string) error {
+	fmt.Printf("🔨 Building new project: %s...\n", projectName)
 
+	// Initialize the spinner
+	var s = getSpinner()
+	s.Start() // Start animationen
+	defer s.Stop()
+
+	// Download the project. Nothing below may run if this fails: the folder can
+	// then be one the user already had, and the next steps change its files.
+	if err := downloadProject(repoURL, projectName); err != nil {
+		return fmt.Errorf("could not download the project: %w", err)
+	}
+
+	// Update the status
+	s.Suffix = " Configure files..."
+
+	if err := configureProject(projectName); err != nil {
+		return unfinishedError(projectName, err)
+	}
+
+	// The project works without the art command, so this is only a warning
+	artErr := installGoingCli(projectName)
+
+	if err := generateCert(projectName); err != nil {
+		return unfinishedError(projectName, fmt.Errorf("could not create the certificate: %w", err))
+	}
+
+	// Stop the Spinner
+	s.Stop()
+
+	if artErr != nil {
+		color.Yellow("⚠️  Could not install the art command: %v", artErr)
+		color.Yellow("   Try again with: cd %s && go install ./cmd/cli/art", projectName)
+	}
+
+	// Finish with a nice message
+	color.Green("✨ Succes! run the following to  start")
+	color.Cyan("  cd %s && go run main.go\n\n", projectName)
+	return nil
+}
+
+// unfinishedError tells the user that the new folder is there, but is not usable.
+func unfinishedError(projectName string, err error) error {
+	return fmt.Errorf("%w\nThe project in %q is not finished. Delete the folder before you try again", err, projectName)
+}
+
+func downloadProject(repoURL, projectName string) error {
+	// git refuses to clone into a folder that is not empty, and says so itself
 	clone := exec.Command("git", "clone", "--depth", "1", "--progress", repoURL, projectName)
 	clone.Stdout = os.Stdout
 	clone.Stderr = os.Stderr
-	err := clone.Run()
+	return clone.Run()
+}
 
-	if err != nil {
-		s.Stop()
-		color.Red("❌ ERROR: an error occur happen to download the project: %v", err)
-		return
+// configureProject turns the downloaded template into the user's own project.
+func configureProject(projectName string) error {
+	// Remove .git folder
+	if err := os.RemoveAll(filepath.Join(projectName, ".git")); err != nil {
+		return fmt.Errorf("could not remove the .git folder of the template: %w", err)
 	}
+
+	// customize the project to the user
+	if err := customizeProject(projectName); err != nil {
+		return err
+	}
+
+	// Create an .env file
+	if err := createEnvFile(projectName); err != nil {
+		return fmt.Errorf("could not create the .env file: %w", err)
+	}
+
+	// Generate a new appKey
+	if err := createAppKeyInEnv(filepath.Join(projectName, ".env")); err != nil {
+		return fmt.Errorf("could not create the app key: %w", err)
+	}
+	return nil
+}
+
+// runIn runs a command in dir. The output is only shown if the command fails,
+// as a part of the error.
+func runIn(dir, name string, args ...string) error {
+	command := exec.Command(name, args...)
+	command.Dir = dir
+
+	out, err := command.CombinedOutput()
+	if output := strings.TrimSpace(string(out)); err != nil && output != "" {
+		return fmt.Errorf("%w: %s", err, output)
+	}
+	return err
 }
 
 func getSpinner() *spinner.Spinner {
@@ -93,32 +140,27 @@ func getSpinner() *spinner.Spinner {
 	return s
 }
 
-func customizeProject(projectName string) {
-	replaces := exec.Command("go", "mod", "edit", "-module", projectName)
-	replaces.Dir = projectName
-	replaces.Run()
+func customizeProject(projectName string) error {
+	if err := runIn(projectName, "go", "mod", "edit", "-module", projectName); err != nil {
+		return fmt.Errorf("could not rename the module to %q: %w", projectName, err)
+	}
 
-	tidy := exec.Command("go", "mod", "tidy")
-	tidy.Dir = projectName
-	tidy.Run()
+	if err := runIn(projectName, "go", "mod", "tidy"); err != nil {
+		return fmt.Errorf("could not tidy the dependencies: %w", err)
+	}
 
 	oldModuleName := "myapp" // current mod name, which appear in the files now
 
-	err := replaceInFiles(projectName, oldModuleName, projectName)
-	if err != nil {
-		fmt.Printf("❌ An error occur while configure the files :(, try again: %v\n", err)
-		return
+	if err := replaceInFiles(projectName, oldModuleName, projectName); err != nil {
+		return fmt.Errorf("could not configure the files: %w", err)
 	}
+	return nil
 }
 
 func createEnvFile(projectPath string) error {
 
 	examplePath := filepath.Join(projectPath, "example.env")
 	envPath := filepath.Join(projectPath, ".env")
-
-	if _, err := os.Stat(examplePath); os.IsNotExist(err) {
-		return nil
-	}
 
 	input, err := os.ReadFile(examplePath)
 	if err != nil {
@@ -140,39 +182,28 @@ func createAppKeyInEnv(envFilePath string) error {
 		return err
 	}
 
+	if !strings.Contains(string(content), "APP_KEY=") {
+		return errors.New("there is no APP_KEY in the .env file")
+	}
+
 	newContent := strings.Replace(string(content), "APP_KEY=", "APP_KEY="+newAppKey, 1)
 	return os.WriteFile(envFilePath, []byte(newContent), 0644)
 }
 
-func installGoingCli(projectName string) {
-
-	tidy := exec.Command("go", "install", "./cmd/cli/art")
-	tidy.Dir = projectName
-	tidy.Run()
+func installGoingCli(projectName string) error {
+	return runIn(projectName, "go", "install", "./cmd/cli/art")
 }
 
-func generateCert(projectName string) {
-
-	cmdEnv := exec.Command("go", "env", "GOROOT")
-	var out bytes.Buffer
-	cmdEnv.Stdout = &out
-
-	if err := cmdEnv.Run(); err != nil {
-		fmt.Printf("❌ Fail, try finding GOROOT by 'go env': %v\n", err)
-		return
+func generateCert(projectName string) error {
+	out, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		return fmt.Errorf("could not find GOROOT with 'go env': %w", err)
 	}
 
-	goroot := strings.TrimSpace(out.String())
+	goroot := strings.TrimSpace(string(out))
 	scriptPath := filepath.Join(goroot, "src", "crypto", "tls", "generate_cert.go")
 
-	tidy := exec.Command("go", "run", scriptPath, "--host=localhost")
-	tidy.Dir = projectName
-
-	err := tidy.Run()
-	if err != nil {
-		fmt.Printf("❌ Error generating certificate: %v\n", err)
-		return
-	}
+	return runIn(projectName, "go", "run", scriptPath, "--host=localhost")
 }
 
 func generateRandomKey() string {
