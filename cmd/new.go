@@ -66,12 +66,19 @@ func newProject(repoURL, projectName string) error {
 		return unfinishedError(projectName, fmt.Errorf("could not create the certificate: %w", err))
 	}
 
+	// The project also works without git, so this is only a warning
+	gitErr := initGit(projectName)
+
 	// Stop the Spinner
 	s.Stop()
 
 	if artErr != nil {
 		color.Yellow("⚠️  Could not install the art command: %v", artErr)
 		color.Yellow("   Try again with: cd %s && go install ./cmd/cli/art", projectName)
+	}
+	if gitErr != nil {
+		color.Yellow("⚠️  Could not create a git repository: %v", gitErr)
+		color.Yellow("   Try again with: cd %s && git init -b main", projectName)
 	}
 
 	// Finish with a nice message
@@ -115,6 +122,13 @@ func configureProject(projectName string) error {
 		return fmt.Errorf("could not create the app key: %w", err)
 	}
 	return nil
+}
+
+// initGit gives the project its own git repository, without a commit. It does so
+// even when the folder is already inside another repository: otherwise git uses
+// that one, and shows its changes in the new project.
+func initGit(projectName string) error {
+	return runIn(projectName, "git", "init", "-b", "main")
 }
 
 // runIn runs a command in dir. The output is only shown if the command fails,

@@ -10,6 +10,13 @@ go install
 going-installer
 ```
 
+# New project
+```bash
+going-installer new myproject
+```
+
+The project gets its own empty git repository on the branch `main`. The first commit is yours to make.
+
 # Update
 Update going-installer to the latest version:
 

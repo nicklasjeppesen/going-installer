@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -48,13 +49,15 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-func git(t *testing.T, dir string, args ...string) {
+func git(t *testing.T, dir string, args ...string) (output string) {
 	t.Helper()
 	command := exec.Command("git", args...)
 	command.Dir = dir
-	if out, err := command.CombinedOutput(); err != nil {
+	out, err := command.CombinedOutput()
+	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+	return strings.TrimSpace(string(out))
 }
 
 // templateRepo makes a local git repository to clone from.
@@ -120,9 +123,6 @@ func TestNewProject(t *testing.T) {
 	}
 
 	tree := readTree(t, "myproj")
-	if _, ok := tree[filepath.Join("myproj", ".git")]; ok {
-		t.Error("the .git folder of the template is still there")
-	}
 	for path, content := range tree {
 		if strings.Contains(content, "myapp") {
 			t.Errorf("%s still uses myapp", path)
@@ -143,6 +143,58 @@ func TestNewProject(t *testing.T) {
 	}
 	if err := runIn("myproj", "go", "build", "-o", os.DevNull, "."); err != nil {
 		t.Errorf("the new project does not build: %v", err)
+	}
+}
+
+// The project is made inside another repository, which git would use if the
+// project did not have its own.
+func TestNewProjectHasItsOwnGitRepository(t *testing.T) {
+	setup(t)
+	repo := templateRepo(t, templateFiles())
+	git(t, ".", "init", "-q")
+
+	if err := newProject(repo, "myproj"); err != nil {
+		t.Fatal(err)
+	}
+
+	if prefix := git(t, "myproj", "rev-parse", "--show-prefix"); prefix != "" {
+		t.Fatalf("the project is the folder %q of another repository", prefix)
+	}
+	if branch := git(t, "myproj", "symbolic-ref", "--short", "HEAD"); branch != "main" {
+		t.Errorf("the branch is %q, expected main", branch)
+	}
+	if refs := git(t, "myproj", "for-each-ref"); refs != "" {
+		t.Errorf("the history of the template is still there: %s", refs)
+	}
+	if remotes := git(t, "myproj", "remote"); remotes != "" {
+		t.Errorf("the remote of the template is still there: %s", remotes)
+	}
+}
+
+func TestNewProjectWithoutGitInitIsOnlyAWarning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake git is a shell script")
+	}
+	setup(t)
+	repo := templateRepo(t, templateFiles())
+
+	// A git that can do everything but init
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\n[ \"$1\" = init ] && exit 1\nexec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	if err := newProject(repo, "myproj"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join("myproj", ".git")); !os.IsNotExist(err) {
+		t.Errorf("expected no .git folder, got error %v", err)
 	}
 }
 
